@@ -219,17 +219,27 @@ async def create_material(data: MaterialIn, db: AsyncSession = Depends(get_db), 
         if not data.cost_per_unit or data.cost_per_unit <= 0:
             raise HTTPException(
                 422, "Cost per unit is required for PLYWOOD materials")
-        cost_per_unit = data.cost_per_unit
-    else:  # HARDWARE, CONSUMABLE
+        cost_per_unit = round(data.cost_per_unit, 2)
+    else:  # CONSUMABLE
         unit = "NOS"
         if not data.cost_per_unit or data.cost_per_unit <= 0:
             raise HTTPException(
                 422, f"Cost per unit is required for {mat_type} materials")
-        cost_per_unit = data.cost_per_unit
+        cost_per_unit = round(data.cost_per_unit, 2)
+        if not data.grade or not data.grade.strip():
+            raise HTTPException(
+                422, "Description is required for consumable materials")
 
-    name = data.name or generate_material_code(
-        data.species or "", data.length_mm, data.width_mm, data.thickness_mm, data.heat_treated
-    )
+    # For consumable, name = description (grade)
+    if mat_type == "CONSUMABLE":
+        name = data.name or (data.grade or "").strip()
+    elif mat_type == "PLYWOOD":
+        t = int(data.thickness_mm) if data.thickness_mm else 0
+        name = data.name or f"{t} MM Plywood" if t else data.name or "Plywood"
+    else:
+        name = data.name or generate_material_code(
+            data.species or "", data.length_mm, data.width_mm, data.thickness_mm, data.heat_treated
+        )
     obj = Material(
         id=gen_uuid(),
         name=name,
@@ -264,13 +274,16 @@ async def update_material(id: str, data: MaterialIn, db: AsyncSession = Depends(
         if not data.cost_per_unit or data.cost_per_unit <= 0:
             raise HTTPException(
                 422, "Cost per unit is required for PLYWOOD materials")
-        cost_per_unit = data.cost_per_unit
-    else:
+        cost_per_unit = round(data.cost_per_unit, 2)
+    else:  # CONSUMABLE
         unit = "NOS"
         if not data.cost_per_unit or data.cost_per_unit <= 0:
             raise HTTPException(
                 422, f"Cost per unit is required for {mat_type} materials")
-        cost_per_unit = data.cost_per_unit
+        cost_per_unit = round(data.cost_per_unit, 2)
+        if not data.grade or not data.grade.strip():
+            raise HTTPException(
+                422, "Description is required for consumable materials")
 
     obj.species = data.species
     obj.grade = data.grade
@@ -282,9 +295,15 @@ async def update_material(id: str, data: MaterialIn, db: AsyncSession = Depends(
     obj.circumference_mm = data.circumference_mm
     obj.heat_treated = data.heat_treated
     obj.cost_per_unit = cost_per_unit
-    obj.name = data.name or generate_material_code(
-        data.species or "", data.length_mm, data.width_mm, data.thickness_mm, data.heat_treated
-    )
+    if mat_type == "CONSUMABLE":
+        obj.name = data.name or (data.grade or "").strip()
+    elif mat_type == "PLYWOOD":
+        t = int(data.thickness_mm) if data.thickness_mm else 0
+        obj.name = data.name or (f"{t} MM Plywood" if t else "Plywood")
+    else:
+        obj.name = data.name or generate_material_code(
+            data.species or "", data.length_mm, data.width_mm, data.thickness_mm, data.heat_treated
+        )
     await db.commit()
     await db.refresh(obj)
     return obj
@@ -308,6 +327,63 @@ async def delete_material(id: str, db: AsyncSession = Depends(get_db), user: dic
     obj.is_active = False
     await db.commit()
     return {"success": True}
+
+
+class EnsureTimberIn(BaseModel):
+    species_id: str
+    length_mm: float
+    width_mm: float
+    thickness_mm: float
+    heat_treated: bool = False
+
+
+@router.post("/materials/ensure-timber")
+async def ensure_timber_material(
+    data: EnsureTimberIn,
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(get_current_user),
+):
+    """Find or create a TIMBER material matching species + dimensions."""
+    sp = await db.get(Species, data.species_id)
+    if not sp:
+        raise HTTPException(404, "Species not found")
+
+    # Look for existing active TIMBER with same species + dims
+    result = await db.execute(
+        select(Material).where(
+            Material.material_type == "TIMBER",
+            Material.species == sp.wood_code,
+            Material.length_mm == data.length_mm,
+            Material.width_mm == data.width_mm,
+            Material.thickness_mm == data.thickness_mm,
+            Material.heat_treated == data.heat_treated,
+            Material.is_active == True,
+        )
+    )
+    existing = result.scalars().first()
+    if existing:
+        return existing
+
+    # Create new TIMBER material
+    name = generate_material_code(
+        sp.wood_code, data.length_mm, data.width_mm, data.thickness_mm, data.heat_treated
+    )
+    obj = Material(
+        id=gen_uuid(),
+        name=name,
+        species=sp.wood_code,
+        unit="CFT",
+        material_type="TIMBER",
+        length_mm=data.length_mm,
+        width_mm=data.width_mm,
+        thickness_mm=data.thickness_mm,
+        heat_treated=data.heat_treated,
+        cost_per_unit=0.0,
+    )
+    db.add(obj)
+    await db.commit()
+    await db.refresh(obj)
+    return obj
 
 
 # ── Machines ───────────────────────────────────────────────────────────────
@@ -425,8 +501,9 @@ async def delete_worker_role(id: str, db: AsyncSession = Depends(get_db), user: 
 # ── Products ───────────────────────────────────────────────────────────────
 
 class ProductIn(BaseModel):
+    model_config = {"extra": "ignore"}
     name: str
-    product_type: str
+    product_type: str = ""
     description: Optional[str] = None
     base_price: float = 0.0
     overhead_pct: float = 15.0
@@ -491,7 +568,7 @@ async def get_product_base_cost(id: str, db: AsyncSession = Depends(get_db), use
         select(BOM).where(BOM.product_id == id,
                           BOM.is_active == True, BOM.is_custom == False)
     )
-    bom = bom_result.scalar_one_or_none()
+    bom = bom_result.scalars().first()
     if not bom:
         return {"material_cost": None, "has_bom": False}
 
@@ -515,6 +592,7 @@ async def get_product_base_cost(id: str, db: AsyncSession = Depends(get_db), use
 # ── BOMs ───────────────────────────────────────────────────────────────────
 
 class BOMItemIn(BaseModel):
+    model_config = {"extra": "ignore"}
     material_id: str
     quantity: int
     unit: str
@@ -602,6 +680,15 @@ async def get_bom(bom_id: str, db: AsyncSession = Depends(get_db), user: dict = 
 
 @router.post("/boms")
 async def create_bom(data: BOMIn, db: AsyncSession = Depends(get_db), user: dict = Depends(get_current_user)):
+    # Deactivate any existing active BOMs for this product to prevent duplicates
+    existing_result = await db.execute(
+        select(BOM).where(BOM.product_id ==
+                          data.product_id, BOM.is_active == True)
+    )
+    for existing_bom in existing_result.scalars().all():
+        existing_bom.is_active = False
+    await db.flush()
+
     bom = BOM(
         id=gen_uuid(), product_id=data.product_id, version=data.version,
         is_custom=data.is_custom, customer_drawing_ref=data.customer_drawing_ref,
@@ -733,7 +820,7 @@ async def get_product_bom(id: str, db: AsyncSession = Depends(get_db), user: dic
     bom_result = await db.execute(
         select(BOM).where(BOM.product_id == id, BOM.is_active == True)
     )
-    bom = bom_result.scalar_one_or_none()
+    bom = bom_result.scalars().first()
     if not bom:
         return {"bom": None, "items": [], "operations": []}
     items_result = await db.execute(select(BOMItem).where(BOMItem.bom_id == bom.id))
@@ -745,13 +832,23 @@ async def get_product_bom(id: str, db: AsyncSession = Depends(get_db), user: dic
     enriched = []
     for it in items:
         mat = await db.get(Material, it.material_id)
-        enriched.append({
+        item_data = {
             "id": it.id, "material_id": it.material_id,
             "material_name": mat.name if mat else "",
             "material_type": mat.material_type if mat else "",
+            "species": mat.species if mat else None,
+            "heat_treated": mat.heat_treated if mat else False,
             "quantity": it.quantity, "unit": it.unit,
             "req_length_mm": it.req_length_mm, "req_width_mm": it.req_width_mm,
             "req_thickness_mm": it.req_thickness_mm, "tolerance_pct": it.tolerance_pct,
             "notes": it.notes,
-        })
+        }
+        # Resolve species_id for TIMBER items
+        if mat and mat.material_type == "TIMBER" and mat.species:
+            sp_result = await db.execute(
+                select(Species).where(Species.wood_code == mat.species)
+            )
+            sp = sp_result.scalars().first()
+            item_data["species_id"] = sp.id if sp else None
+        enriched.append(item_data)
     return {"bom": bom, "items": enriched, "operations": ops_result.scalars().all()}

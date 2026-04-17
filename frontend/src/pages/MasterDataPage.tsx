@@ -26,10 +26,18 @@ function Row3({ children }: { children: React.ReactNode }) {
   return <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>{children}</div>;
 }
 
-function SectionHeader({ title, onAdd }: { title: string; onAdd: () => void }) {
+function SectionHeader({ title, onAdd, search, onSearch }: { title: string; onAdd: () => void; search?: string; onSearch?: (v: string) => void }) {
   return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, gap: 12 }}>
       <div style={{ fontSize: 15, fontWeight: 700 }}>{title}</div>
+      {onSearch && (
+        <input
+          style={{ flex: 1, maxWidth: 320, padding: '6px 12px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 6, boxSizing: 'border-box' as const }}
+          placeholder="Search…"
+          value={search || ''}
+          onChange={(e) => onSearch(e.target.value)}
+        />
+      )}
       <button onClick={onAdd} style={btnPrimary}>+ Add</button>
     </div>
   );
@@ -72,6 +80,7 @@ function SpeciesTab({ onSaved }: { onSaved?: () => void }) {
   const [form, setForm] = useState<any>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
 
   const load = useCallback(() => speciesApi.getSpecies().then(setRows), []);
   useEffect(() => { load(); }, [load]);
@@ -101,7 +110,7 @@ function SpeciesTab({ onSaved }: { onSaved?: () => void }) {
 
   return (
     <div>
-      <SectionHeader title="Species / Wood Codes" onAdd={openAdd} />
+      <SectionHeader title="Species / Wood Codes" onAdd={openAdd} search={search} onSearch={setSearch} />
       <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 12 }}>
         Wood codes are used in material naming (e.g. <span style={{ fontFamily: 'monospace', color: '#1d4ed8' }}>PN-1200-075-050-HT</span>). All species dropdowns across the system use this list.
       </div>
@@ -137,7 +146,7 @@ function SpeciesTab({ onSaved }: { onSaved?: () => void }) {
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>
         <thead><tr><th style={th}>Code</th><th style={th}>Common Name</th><th style={th}>Scientific Name</th><th style={th}>Cost/Unit NT (₹)</th><th style={th}>Cost/Unit HT (₹)</th><th style={th}></th></tr></thead>
         <tbody>
-          {rows.map((r) => (
+          {rows.filter((r) => { const s = search.toLowerCase(); return !s || r.wood_code?.toLowerCase().includes(s) || r.common_name?.toLowerCase().includes(s) || r.scientific_name?.toLowerCase().includes(s); }).map((r) => (
             <tr key={r.id} style={{ opacity: r.is_active ? 1 : 0.5 }}>
               <td style={td}><span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#1d4ed8', fontSize: 14 }}>{r.wood_code}</span></td>
               <td style={td}>{r.common_name}</td>
@@ -160,31 +169,48 @@ function SpeciesTab({ onSaved }: { onSaved?: () => void }) {
 }
 
 // ── DELIVERY BOM MODAL ────────────────────────────────────────────────────
-function BomItemsTable({ items }: { items: any[] }) {
+function BomItemsTable({ items, calcFn }: { items: any[]; calcFn: (it: any) => { cft: number; cost: number } }) {
   if (!items.length) return <div style={{ fontSize: 12, color: '#9ca3af', padding: '8px 0' }}>No items.</div>;
+  const typeOrder = (t: string) => { const u = (t || '').toUpperCase(); if (['LOG', 'TIMBER'].includes(u)) return 0; if (u === 'PLYWOOD') return 1; return 2; };
+  const sorted = [...items].sort((a, b) => typeOrder(a.material_type) - typeOrder(b.material_type));
+  const total = items.reduce((s: number, it: any) => s + (calcFn(it).cost || 0), 0);
   return (
-    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-      <thead><tr style={{ background: '#f1f5f9' }}>
-        <th style={{ ...th, fontSize: 10 }}>Material</th>
-        <th style={{ ...th, fontSize: 10 }}>Qty</th>
-        <th style={{ ...th, fontSize: 10 }}>Unit</th>
-        <th style={{ ...th, fontSize: 10 }}>L (mm)</th>
-        <th style={{ ...th, fontSize: 10 }}>W (mm)</th>
-        <th style={{ ...th, fontSize: 10 }}>T (mm)</th>
-      </tr></thead>
-      <tbody>
-        {items.map((it: any, idx: number) => (
-          <tr key={idx} style={{ background: idx % 2 === 0 ? '#fff' : '#f9fafb' }}>
-            <td style={{ ...td, fontSize: 12 }}>{it.material_name || it.material_id}</td>
-            <td style={{ ...td, fontSize: 12 }}>{it.quantity}</td>
-            <td style={{ ...td, fontSize: 12 }}>{it.unit}</td>
-            <td style={{ ...td, fontSize: 12 }}>{it.req_length_mm ?? '—'}</td>
-            <td style={{ ...td, fontSize: 12 }}>{it.req_width_mm ?? '—'}</td>
-            <td style={{ ...td, fontSize: 12 }}>{it.req_thickness_mm ?? '—'}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+        <thead><tr style={{ background: '#f1f5f9' }}>
+          <th style={{ ...th, fontSize: 10 }}>Material</th>
+          <th style={{ ...th, fontSize: 10 }}>Qty</th>
+          <th style={{ ...th, fontSize: 10 }}>L</th>
+          <th style={{ ...th, fontSize: 10 }}>W</th>
+          <th style={{ ...th, fontSize: 10 }}>T</th>
+          <th style={{ ...th, fontSize: 10 }}>HT</th>
+          <th style={{ ...th, fontSize: 10 }}>CFT/SQFT</th>
+          <th style={{ ...th, fontSize: 10, textAlign: 'right' }}>Cost</th>
+        </tr></thead>
+        <tbody>
+          {sorted.map((it: any, idx: number) => {
+            const mt = (it.material_type || '').toUpperCase();
+            const isWood = ['LOG', 'TIMBER'].includes(mt);
+            const isPlywood = mt === 'PLYWOOD';
+            const isConsumable = mt === 'CONSUMABLE';
+            const calc = calcFn(it);
+            return (
+              <tr key={idx} style={{ background: idx % 2 === 0 ? '#fff' : '#f9fafb' }}>
+                <td style={{ ...td, fontSize: 11 }}>{it.material_name || it.material_id}</td>
+                <td style={{ ...td, fontSize: 11 }}>{it.quantity}</td>
+                <td style={{ ...td, fontSize: 11 }}>{isConsumable ? '' : (it.req_length_mm ?? '—')}</td>
+                <td style={{ ...td, fontSize: 11 }}>{isConsumable ? '' : (it.req_width_mm ?? '—')}</td>
+                <td style={{ ...td, fontSize: 11 }}>{(isConsumable || isPlywood) ? '' : (it.req_thickness_mm ?? '—')}</td>
+                <td style={{ ...td, fontSize: 11 }}>{isWood ? (it.heat_treated ? <span style={{ color: '#16a34a', fontWeight: 600 }}>HT</span> : <span style={{ color: '#9ca3af' }}>NT</span>) : ''}</td>
+                <td style={{ ...td, fontSize: 11 }}>{calc.cft ? calc.cft.toFixed(4) : ''}</td>
+                <td style={{ ...td, fontSize: 11, textAlign: 'right', fontWeight: 600, color: '#15803d' }}>{calc.cost ? `₹${calc.cost.toFixed(2)}` : '₹0.00'}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {total > 0 && <div style={{ textAlign: 'right', fontSize: 11, fontWeight: 700, color: '#15803d', marginTop: 4 }}>Total: ₹{total.toFixed(2)}</div>}
+    </div>
   );
 }
 
@@ -194,7 +220,38 @@ function DeliveryBomModal({ mapping, onClose }: { mapping: any; onClose: () => v
   const [bf, setBf] = useState<any>(null);
   const [saving, setSaving] = useState(false);
   const [copying, setCopying] = useState(false);
+  const species = useSpecies();
+  const [allMaterials, setAllMaterials] = useState<any[]>([]);
   const inpSm: React.CSSProperties = { padding: '4px 7px', fontSize: 12, border: '1px solid #d1d5db', borderRadius: 4, boxSizing: 'border-box' as const };
+
+  useEffect(() => { mastersApi.getBomEligibleMaterials().then(setAllMaterials).catch(() => {}); }, []);
+
+  // Client-side cost calculation for a delivery BOM item
+  const calcItemCftCost = (it: any) => {
+    const mt = (it.material_type || '').toUpperCase();
+    const qty = it.quantity || 0;
+    if (['LOG', 'TIMBER'].includes(mt)) {
+      const l = it.req_length_mm || 0;
+      const w = it.req_width_mm || 0;
+      const t = it.req_thickness_mm || 0;
+      const cft = (l && w && t) ? (l * w * t) / (304.8 ** 3) * qty : 0;
+      // Find species rate from material's species field
+      const mat = allMaterials.find((m: any) => m.id === it.material_id);
+      const sp = mat?.species ? species.find((s: any) => s.wood_code === mat.species) : null;
+      const rate = sp ? (it.heat_treated ? sp.cost_per_unit_ht : sp.cost_per_unit_nt) : 0;
+      return { cft, cost: cft * (rate || 0) };
+    }
+    if (mt === 'PLYWOOD') {
+      const l = it.req_length_mm || 0;
+      const w = it.req_width_mm || 0;
+      const sqft = (l && w) ? (l * w) / 92_900 * qty : 0;
+      const mat = allMaterials.find((m: any) => m.id === it.material_id);
+      return { cft: sqft, cost: sqft * (mat?.cost_per_unit || 0) };
+    }
+    // CONSUMABLE
+    const mat = allMaterials.find((m: any) => m.id === it.material_id);
+    return { cft: 0, cost: qty * (mat?.cost_per_unit || 0) };
+  };
 
   const load = useCallback(async () => {
     const [d, m] = await Promise.all([
@@ -205,7 +262,7 @@ function DeliveryBomModal({ mapping, onClose }: { mapping: any; onClose: () => v
     setMasterBom(m);
     if (d.bom) setBf({ version: d.bom.version, notes: d.bom.notes || '', items: d.items.map((it: any) => ({
       ...it,
-      unit: it.material_type === 'HARDWARE' ? 'NOS' : it.unit,
+      unit: it.material_type === 'CONSUMABLE' ? 'NOS' : it.unit,
     })) });
     else setBf(null);
   }, [mapping.id]);
@@ -232,7 +289,7 @@ function DeliveryBomModal({ mapping, onClose }: { mapping: any; onClose: () => v
         items: (bf.items || []).map((it: any) => ({
           material_id: it.material_id,
           quantity: Math.round(Number(it.quantity) || 1),
-          unit: it.material_type === 'HARDWARE' ? 'NOS' : it.unit,
+          unit: it.material_type === 'CONSUMABLE' ? 'NOS' : it.unit,
           req_length_mm: it.req_length_mm != null ? Number(it.req_length_mm) : null,
           req_width_mm: it.req_width_mm != null ? Number(it.req_width_mm) : null,
           req_thickness_mm: it.req_thickness_mm != null ? Number(it.req_thickness_mm) : null,
@@ -240,7 +297,7 @@ function DeliveryBomModal({ mapping, onClose }: { mapping: any; onClose: () => v
           notes: it.notes || null,
         })),
       };
-      await pricingApi.updateDeliveryBom(mapping.id, payload); await load();
+      await pricingApi.updateDeliveryBom(mapping.id, payload); onClose();
     }
     catch (e: any) { alert(formatApiError(e, 'Save failed')); }
     finally { setSaving(false); }
@@ -271,20 +328,26 @@ function DeliveryBomModal({ mapping, onClose }: { mapping: any; onClose: () => v
           <div style={{ display: 'flex', gap: 0, flex: 1, overflow: 'hidden' }}>
             {/* LEFT — Standard BOM (read-only) */}
             <div style={{ ...colStyle, padding: '16px 20px', borderRight: '2px solid #e5e7eb', overflowY: 'auto', background: '#fafafa' }}>
-              <div style={panelHdr}>Standard BOM (read-only)</div>
+              <div style={{ ...panelHdr, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>Standard BOM (read-only)</span>
+                {masterBom?.items?.length > 0 && <span style={{ fontSize: 12, color: '#15803d', fontWeight: 700 }}>₹{(masterBom.items as any[]).reduce((s: number, it: any) => s + (calcItemCftCost(it).cost || 0), 0).toFixed(2)}</span>}
+              </div>
               {!masterBom?.bom ? (
                 <div style={{ fontSize: 12, color: '#9ca3af' }}>No standard BOM found for this product.</div>
               ) : (
                 <>
                   <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 8 }}>v{masterBom.bom.version}{masterBom.bom.notes ? ` — ${masterBom.bom.notes}` : ''}</div>
-                  <BomItemsTable items={masterBom.items} />
+                  <BomItemsTable items={masterBom.items} calcFn={calcItemCftCost} />
                 </>
               )}
             </div>
 
             {/* RIGHT — Delivery BOM (editable) */}
             <div style={{ ...colStyle, padding: '16px 20px', overflowY: 'auto' }}>
-              <div style={panelHdr}>Delivery BOM (editable)</div>
+              <div style={{ ...panelHdr, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>Delivery BOM (editable)</span>
+                {bf?.items && <span style={{ fontSize: 12, color: '#15803d', fontWeight: 700 }}>₹{(bf.items as any[]).reduce((s: number, it: any) => s + (calcItemCftCost(it).cost || 0), 0).toFixed(2)}</span>}
+              </div>
               {!deliveryBom.bom ? (
                 <div style={{ fontSize: 13, color: '#6b7280' }}>
                   No delivery BOM yet. Click "Copy Standard BOM" above to create one.
@@ -299,22 +362,37 @@ function DeliveryBomModal({ mapping, onClose }: { mapping: any; onClose: () => v
                     <thead><tr style={{ background: '#f1f5f9' }}>
                       <th style={{ ...th, fontSize: 10 }}>Material</th>
                       <th style={{ ...th, fontSize: 10 }}>Qty</th>
-                      <th style={{ ...th, fontSize: 10 }}>Unit</th>
-                      <th style={{ ...th, fontSize: 10 }}>L (mm)</th>
-                      <th style={{ ...th, fontSize: 10 }}>W (mm)</th>
-                      <th style={{ ...th, fontSize: 10 }}>T (mm)</th>
+                      <th style={{ ...th, fontSize: 10 }}>L</th>
+                      <th style={{ ...th, fontSize: 10 }}>W</th>
+                      <th style={{ ...th, fontSize: 10 }}>T</th>
+                      <th style={{ ...th, fontSize: 10 }}>HT</th>
+                      <th style={{ ...th, fontSize: 10 }}>CFT/SQFT</th>
+                      <th style={{ ...th, fontSize: 10, textAlign: 'right' }}>Cost</th>
                     </tr></thead>
                     <tbody>
-                      {(bf?.items || []).map((it: any, idx: number) => (
-                        <tr key={idx}>
-                          <td style={{ padding: '3px 6px' }}><span style={{ fontSize: 12, color: '#374151' }}>{it.material_name || it.material_id}</span></td>
-                          <td style={{ padding: '3px 6px' }}><input style={{ ...inpSm, width: 50 }} type="number" min="1" step="1" value={it.quantity} onChange={(e) => updItem(idx, 'quantity', parseInt(e.target.value) || 1)} /></td>
-                          <td style={{ padding: '3px 6px' }}>{it.material_type === 'HARDWARE' ? <span style={{ fontSize: 12, color: '#374151', padding: '4px 7px', display: 'inline-block' }}>NOS</span> : <select style={inpSm} value={it.unit} onChange={(e) => updItem(idx, 'unit', e.target.value)}><option value="CFT">CFT</option><option value="PCS">PCS</option><option value="KG">KG</option></select>}</td>
-                          <td style={{ padding: '3px 6px' }}><input style={{ ...inpSm, width: 60 }} type="number" value={it.req_length_mm ?? ''} onChange={(e) => updItem(idx, 'req_length_mm', e.target.value ? parseFloat(e.target.value) : null)} /></td>
-                          <td style={{ padding: '3px 6px' }}><input style={{ ...inpSm, width: 60 }} type="number" value={it.req_width_mm ?? ''} onChange={(e) => updItem(idx, 'req_width_mm', e.target.value ? parseFloat(e.target.value) : null)} /></td>
-                          <td style={{ padding: '3px 6px' }}><input style={{ ...inpSm, width: 60 }} type="number" value={it.req_thickness_mm ?? ''} onChange={(e) => updItem(idx, 'req_thickness_mm', e.target.value ? parseFloat(e.target.value) : null)} /></td>
+                      {[...(bf?.items || [])].sort((a: any, b: any) => {
+                        const order = (t: string) => { const u = (t || '').toUpperCase(); if (['LOG', 'TIMBER'].includes(u)) return 0; if (u === 'PLYWOOD') return 1; return 2; };
+                        return order(a.material_type) - order(b.material_type);
+                      }).map((it: any) => {
+                        const origIdx = (bf?.items || []).indexOf(it);
+                        const matType = (it.material_type || '').toUpperCase();
+                        const isWood = ['LOG', 'TIMBER'].includes(matType);
+                        const isPlywood = matType === 'PLYWOOD';
+                        const isConsumable = matType === 'CONSUMABLE';
+                        const calc = calcItemCftCost(it);
+                        return (
+                        <tr key={origIdx}>
+                          <td style={{ padding: '3px 6px' }}><span style={{ fontSize: 11, color: '#374151' }}>{it.material_name || it.material_id}</span></td>
+                          <td style={{ padding: '3px 6px' }}><input style={{ ...inpSm, width: 50 }} type="number" min="1" step="1" value={it.quantity} onChange={(e) => updItem(origIdx, 'quantity', parseInt(e.target.value) || 1)} /></td>
+                          <td style={{ padding: '3px 6px' }}>{isConsumable ? '' : <input style={{ ...inpSm, width: 55 }} type="number" value={it.req_length_mm ?? ''} onChange={(e) => updItem(origIdx, 'req_length_mm', e.target.value ? parseFloat(e.target.value) : null)} />}</td>
+                          <td style={{ padding: '3px 6px' }}>{isConsumable ? '' : <input style={{ ...inpSm, width: 55 }} type="number" value={it.req_width_mm ?? ''} onChange={(e) => updItem(origIdx, 'req_width_mm', e.target.value ? parseFloat(e.target.value) : null)} />}</td>
+                          <td style={{ padding: '3px 6px' }}>{(isConsumable || isPlywood) ? '' : <input style={{ ...inpSm, width: 55 }} type="number" value={it.req_thickness_mm ?? ''} onChange={(e) => updItem(origIdx, 'req_thickness_mm', e.target.value ? parseFloat(e.target.value) : null)} />}</td>
+                          <td style={{ padding: '3px 6px' }}>{isWood ? <span style={{ fontSize: 11, fontWeight: 600, color: it.heat_treated ? '#16a34a' : '#9ca3af' }}>{it.heat_treated ? 'HT' : 'NT'}</span> : ''}</td>
+                          <td style={{ padding: '3px 6px', fontSize: 11 }}>{calc.cft ? calc.cft.toFixed(4) : ''}</td>
+                          <td style={{ padding: '3px 6px', fontSize: 11, textAlign: 'right', fontWeight: 600, color: '#15803d' }}>{calc.cost ? `₹${calc.cost.toFixed(2)}` : '₹0.00'}</td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                   <button onClick={save} disabled={saving} style={{ ...btnPrimary, padding: '6px 16px', fontSize: 13 }}>{saving ? 'Saving…' : 'Save BOM'}</button>
@@ -687,6 +765,7 @@ function CustomersTab({ speciesVersion }: { speciesVersion?: number }) {
   const [expandedTab, setExpandedTab] = useState<Record<string, string>>({});
   const [filterType, setFilterType] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
+  const [search, setSearch] = useState('');
   const importRef = React.useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
 
@@ -771,6 +850,7 @@ function CustomersTab({ speciesVersion }: { speciesVersion?: number }) {
 
       {/* Filters */}
       <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+        <input style={{ flex: 1, maxWidth: 240, padding: '6px 12px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 6, boxSizing: 'border-box' as const }} placeholder="Search…" value={search} onChange={(e) => setSearch(e.target.value)} />
         <select style={{ ...inp, width: 140, marginTop: 0 }} value={filterType} onChange={(e) => setFilterType(e.target.value)}>
           <option value="">All types</option>
           <option value="LEAD">Leads only</option>
@@ -834,7 +914,7 @@ function CustomersTab({ speciesVersion }: { speciesVersion?: number }) {
           </tr>
         </thead>
         <tbody>
-          {rows.map((r) => {
+          {rows.filter((r) => { const s = search.toLowerCase(); return !s || r.name?.toLowerCase().includes(s) || r.email?.toLowerCase().includes(s) || r.phone?.toLowerCase().includes(s) || r.gst_number?.toLowerCase().includes(s) || r.contact_person?.toLowerCase().includes(s); }).map((r) => {
             const tc = typeColor(r.entity_type || 'CUSTOMER');
             const isExpanded = expandedId === r.id;
             return (
@@ -914,6 +994,7 @@ function SuppliersTab() {
   const [editing, setEditing] = useState<any | null>(null);
   const [form, setForm] = useState<any>({});
   const [saving, setSaving] = useState(false);
+  const [search, setSearch] = useState('');
 
   const load = useCallback(() => mastersApi.getSuppliers().then(setRows), []);
   useEffect(() => { load(); }, [load]);
@@ -940,7 +1021,7 @@ function SuppliersTab() {
 
   return (
     <div>
-      <SectionHeader title="Suppliers" onAdd={openAdd} />
+      <SectionHeader title="Suppliers" onAdd={openAdd} search={search} onSearch={setSearch} />
       {editing && (
         <FormBox title={editing === 'new' ? 'New Supplier' : 'Edit Supplier'} onSave={save} onCancel={close} saving={saving}>
           <Row2>
@@ -966,7 +1047,7 @@ function SuppliersTab() {
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>
         <thead><tr><th style={th}>Name</th><th style={th}>GST</th><th style={th}>Contact</th><th style={th}>Phone</th><th style={th}>Preferred</th><th style={th}></th></tr></thead>
         <tbody>
-          {rows.map((r) => (
+          {rows.filter((r) => { const s = search.toLowerCase(); return !s || r.name?.toLowerCase().includes(s) || r.gst_number?.toLowerCase().includes(s) || r.contact_person?.toLowerCase().includes(s) || r.phone?.toLowerCase().includes(s); }).map((r) => (
             <tr key={r.id} style={{ opacity: r.is_active ? 1 : 0.5 }}>
               <td style={td}><span style={{ fontWeight: 600 }}>{r.name}{!r.is_active && <span style={{ marginLeft: 6, fontSize: 10, padding: '1px 6px', borderRadius: 8, background: '#f3f4f6', color: '#9ca3af', fontWeight: 600 }}>Disabled</span>}</span></td>
               <td style={{ ...td, color: '#6b7280' }}>{r.gst_number || '—'}</td>
@@ -989,14 +1070,13 @@ function SuppliersTab() {
 }
 
 // ── MATERIALS ──────────────────────────────────────────────────────────────
-const MATERIAL_TYPES = ['LOG', 'TIMBER', 'PLYWOOD', 'HARDWARE', 'CONSUMABLE'];
+const MATERIAL_TYPES = ['LOG', 'TIMBER', 'PLYWOOD', 'CONSUMABLE'];
 
 // Unit options and locked units per type
 const TYPE_UNITS: Record<string, string[]> = {
   LOG: ['CFT', 'CBM'],
   TIMBER: ['CFT', 'CBM'],
   PLYWOOD: ['SQFT'],
-  HARDWARE: ['NOS'],
   CONSUMABLE: ['NOS'],
 };
 
@@ -1006,6 +1086,7 @@ function MaterialsTab() {
   const [form, setForm] = useState<any>({ heat_treated: false, unit: 'CFT', material_type: 'TIMBER' });
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
+  const [search, setSearch] = useState('');
   const species = useSpecies();
 
   const load = useCallback(() => mastersApi.getMaterials().then(setRows), []);
@@ -1017,15 +1098,28 @@ function MaterialsTab() {
 
   const save = async () => {
     const t = (form.material_type || 'TIMBER').toUpperCase();
-    if (['PLYWOOD', 'HARDWARE', 'CONSUMABLE'].includes(t) && !(form.cost_per_unit > 0)) {
+    if (['PLYWOOD', 'CONSUMABLE'].includes(t) && !(form.cost_per_unit > 0)) {
       setFormError('Cost per unit is required and must be greater than 0 for this material type.');
       return;
+    }
+    if (t === 'CONSUMABLE' && !(form.grade || '').trim()) {
+      setFormError('Description is required for consumable materials.');
+      return;
+    }
+    // For consumable, set name = description (grade field)
+    const payload = { ...form };
+    if (t === 'CONSUMABLE') {
+      payload.name = (payload.grade || '').trim();
+    }
+    // Round cost to 2 decimals
+    if (payload.cost_per_unit != null) {
+      payload.cost_per_unit = Math.round(payload.cost_per_unit * 100) / 100;
     }
     setFormError('');
     setSaving(true);
     try {
-      if (editing === 'new') await mastersApi.createMaterial(form);
-      else await mastersApi.updateMaterial(editing, form);
+      if (editing === 'new') await mastersApi.createMaterial(payload);
+      else await mastersApi.updateMaterial(editing, payload);
       await load(); close();
     } catch (e: any) {
       setFormError(formatApiError(e, 'Save failed'));
@@ -1044,7 +1138,7 @@ function MaterialsTab() {
   const isLog = matType === 'LOG';
   const isTimber = matType === 'TIMBER';
   const isPlywood = matType === 'PLYWOOD';
-  const isHardwareOrConsumable = matType === 'HARDWARE' || matType === 'CONSUMABLE';
+  const isHardwareOrConsumable = matType === 'CONSUMABLE';
   const hasCost = isPlywood || isHardwareOrConsumable;
   const hasSpecies = isLog || isTimber;
   const unitOptions = TYPE_UNITS[matType] || ['CFT'];
@@ -1062,7 +1156,7 @@ function MaterialsTab() {
 
   return (
     <div>
-      <SectionHeader title="Materials" onAdd={openAdd} />
+      <SectionHeader title="Materials" onAdd={openAdd} search={search} onSearch={setSearch} />
       {editing && (
         <FormBox title={editing === 'new' ? 'New Material' : 'Edit Material'} onSave={save} onCancel={close} saving={saving}>
           {/* Type selector first — drives all other fields */}
@@ -1072,7 +1166,8 @@ function MaterialsTab() {
               <select style={inp} value={form.material_type || 'TIMBER'} onChange={(e) => {
                 const t = e.target.value.toUpperCase();
                 const defaultUnit = TYPE_UNITS[t]?.[0] || 'CFT';
-                setForm((p: any) => ({ ...p, material_type: t, unit: defaultUnit }));
+                const ht = t === 'PLYWOOD' ? true : false;
+                setForm((p: any) => ({ ...p, material_type: t, unit: defaultUnit, heat_treated: ht }));
               }}>
                 {MATERIAL_TYPES.map(t => <option key={t}>{t}</option>)}
               </select>
@@ -1144,18 +1239,21 @@ function MaterialsTab() {
             </>
           )}
 
-          {/* HARDWARE / CONSUMABLE: just name/description */}
+          {/* CONSUMABLE: just name/description */}
           {isHardwareOrConsumable && (
-            <div style={{ fontSize: 11, color: '#6b7280', marginTop: 8 }}>Unit is always NOS (count). Enter cost per unit below.</div>
+            <div style={{ fontSize: 11, color: '#6b7280', marginTop: 8 }}>Unit is always NOS (count). Enter description and cost per unit below.</div>
           )}
 
           {/* Common fields */}
           <Row2>
-            <div><label style={lbl}>Grade / Description</label><input style={inp} value={form.grade || ''} onChange={f('grade')} placeholder="A, B, Premium, or item description…" /></div>
+            <div><label style={lbl}>{isHardwareOrConsumable ? 'Description *' : 'Grade / Description'}</label><input style={{ ...inp, borderColor: isHardwareOrConsumable && !(form.grade || '').trim() ? '#fca5a5' : '#d1d5db' }} value={form.grade || ''} onChange={f('grade')} placeholder={isHardwareOrConsumable ? 'e.g. Nails 2 inch (used as Code/Name)' : 'A, B, Premium, or item description…'} /></div>
             {hasCost
               ? <div>
                   <label style={lbl}>Cost per Unit * (₹/{lockedUnit || form.unit})</label>
-                  <input style={{ ...inp, borderColor: hasCost && !(form.cost_per_unit > 0) ? '#fca5a5' : '#d1d5db' }} type="number" min="0.01" step="0.01" value={form.cost_per_unit || ''} onChange={fNum('cost_per_unit')} placeholder="Required" />
+                  <input style={{ ...inp, borderColor: hasCost && !(form.cost_per_unit > 0) ? '#fca5a5' : '#d1d5db' }} type="number" min="0" step="0.01" value={form.cost_per_unit ?? ''} onChange={(e) => {
+                    const val = e.target.value;
+                    setForm((p: any) => ({ ...p, cost_per_unit: val === '' ? undefined : parseFloat(val) }));
+                  }} placeholder="e.g. 0.25" />
                 </div>
               : <div style={{ display: 'flex', alignItems: 'flex-end', paddingBottom: 4 }}><span style={{ fontSize: 11, color: '#9ca3af' }}>Cost tracked in Species master</span></div>
             }
@@ -1185,12 +1283,12 @@ function MaterialsTab() {
           </tr>
         </thead>
         <tbody>
-          {rows.map((r) => {
+          {rows.filter((r) => { const s = search.toLowerCase(); return !s || r.name?.toLowerCase().includes(s) || r.species?.toLowerCase().includes(s) || (r.material_type || '').toLowerCase().includes(s); }).map((r) => {
             const t = (r.material_type || '').toUpperCase();
             const dimStr = t === 'LOG'
               ? (r.circumference_mm ? `⌀ circ ${r.circumference_mm}mm × ${r.length_mm}mm` : '—')
               : [r.length_mm, r.width_mm, r.thickness_mm].filter(Boolean).join(' × ') + (r.length_mm ? ' mm' : '') || '—';
-            const showCost = t === 'PLYWOOD' || t === 'HARDWARE' || t === 'CONSUMABLE';
+            const showCost = t === 'PLYWOOD' || t === 'CONSUMABLE';
             return (
               <tr key={r.id} style={{ opacity: r.is_active ? 1 : 0.5 }}>
                 <td style={td}><span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#1d4ed8' }}>{r.name}</span></td>
@@ -1198,7 +1296,7 @@ function MaterialsTab() {
                 <td style={{ ...td, color: '#6b7280' }}>{r.species || '—'}</td>
                 <td style={td}>{dimStr}</td>
                 <td style={td}>{r.unit}</td>
-                <td style={td}>{r.heat_treated ? <span style={{ color: '#16a34a', fontWeight: 600 }}>HT</span> : <span style={{ color: '#9ca3af' }}>NT</span>}</td>
+                <td style={td}>{['LOG', 'TIMBER'].includes(t) ? (r.heat_treated ? <span style={{ color: '#16a34a', fontWeight: 600 }}>HT</span> : <span style={{ color: '#9ca3af' }}>NT</span>) : ''}</td>
                 <td style={td}>{showCost && r.cost_per_unit ? `₹${r.cost_per_unit}` : <span style={{ color: '#d1d5db' }}>—</span>}</td>
                 <td style={{ ...td, display: 'flex', gap: 6 }}>
                   <button onClick={() => openEdit(r)} style={btnEdit}>Edit</button>
@@ -1224,6 +1322,7 @@ function MachinesTab() {
   const [editing, setEditing] = useState<any | null>(null);
   const [form, setForm] = useState<any>({ capacity_hours_per_day: 9 });
   const [saving, setSaving] = useState(false);
+  const [search, setSearch] = useState('');
 
   const load = useCallback(() => mastersApi.getMachines().then(setRows), []);
   useEffect(() => { load(); }, [load]);
@@ -1251,7 +1350,7 @@ function MachinesTab() {
 
   return (
     <div>
-      <SectionHeader title="Machines" onAdd={openAdd} />
+      <SectionHeader title="Machines" onAdd={openAdd} search={search} onSearch={setSearch} />
       {editing && (
         <FormBox title={editing === 'new' ? 'New Machine' : 'Edit Machine'} onSave={save} onCancel={close} saving={saving}>
           <Row2>
@@ -1273,7 +1372,7 @@ function MachinesTab() {
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>
         <thead><tr><th style={th}>Name</th><th style={th}>Type</th><th style={th}>Capacity (hrs/day)</th><th style={th}>Notes</th><th style={th}></th></tr></thead>
         <tbody>
-          {rows.map((r) => (
+          {rows.filter((r) => { const s = search.toLowerCase(); return !s || r.name?.toLowerCase().includes(s) || r.machine_type?.toLowerCase().includes(s); }).map((r) => (
             <tr key={r.id} style={{ opacity: r.is_active ? 1 : 0.5 }}>
               <td style={td}><span style={{ fontWeight: 600 }}>{r.name}{!r.is_active && <span style={{ marginLeft: 6, fontSize: 10, padding: '1px 6px', borderRadius: 8, background: '#f3f4f6', color: '#9ca3af', fontWeight: 600 }}>Disabled</span>}</span></td>
               <td style={{ ...td, color: '#6b7280' }}>{r.machine_type}</td>
@@ -1300,6 +1399,7 @@ function WorkerRolesTab() {
   const [editing, setEditing] = useState<any | null>(null);
   const [form, setForm] = useState<any>({ count: 1, hours_per_day: 9, cost_per_hour: 0 });
   const [saving, setSaving] = useState(false);
+  const [search, setSearch] = useState('');
 
   const load = useCallback(() => mastersApi.getWorkerRoles().then(setRows), []);
   useEffect(() => { load(); }, [load]);
@@ -1327,7 +1427,7 @@ function WorkerRolesTab() {
 
   return (
     <div>
-      <SectionHeader title="Worker Roles" onAdd={openAdd} />
+      <SectionHeader title="Worker Roles" onAdd={openAdd} search={search} onSearch={setSearch} />
       {editing && (
         <FormBox title={editing === 'new' ? 'New Worker Role' : 'Edit Worker Role'} onSave={save} onCancel={close} saving={saving}>
           <Row2>
@@ -1343,7 +1443,7 @@ function WorkerRolesTab() {
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>
         <thead><tr><th style={th}>Role</th><th style={th}>Count</th><th style={th}>Hrs/Day</th><th style={th}>Cost/Hr</th><th style={th}></th></tr></thead>
         <tbody>
-          {rows.map((r) => (
+          {rows.filter((r) => { const s = search.toLowerCase(); return !s || r.role_name?.toLowerCase().includes(s); }).map((r) => (
             <tr key={r.id} style={{ opacity: r.is_active ? 1 : 0.5 }}>
               <td style={td}><span style={{ fontWeight: 600 }}>{r.role_name}{!r.is_active && <span style={{ marginLeft: 6, fontSize: 10, padding: '1px 6px', borderRadius: 8, background: '#f3f4f6', color: '#9ca3af', fontWeight: 600 }}>Disabled</span>}</span></td>
               <td style={td}>{r.count}</td>
@@ -1489,16 +1589,28 @@ function BomEditorPanel({ productId, onClose }: { productId: string; onClose: ()
   const [bomForm, setBomForm] = useState<any>({ version: '1.0', items: [] });
   const [bomSaving, setBomSaving] = useState(false);
   const [bomError, setBomError] = useState('');
-  const [materials, setMaterials] = useState<any[]>([]);
+  const [consumables, setConsumables] = useState<any[]>([]);
+  const [plywoodMats, setPlywoodMats] = useState<any[]>([]);
+  const species = useSpecies();
   const inpSm: React.CSSProperties = { padding: '4px 6px', fontSize: 12, border: '1px solid #d1d5db', borderRadius: 4, boxSizing: 'border-box' as const, width: '100%' };
 
-  useEffect(() => { mastersApi.getBomEligibleMaterials().then(setMaterials).catch(() => {}); }, []);
+  useEffect(() => {
+    mastersApi.getBomEligibleMaterials().then((mats: any[]) => {
+      setConsumables(mats.filter((m: any) => m.material_type === 'CONSUMABLE'));
+      setPlywoodMats(mats.filter((m: any) => m.material_type === 'PLYWOOD'));
+    }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     mastersApi.getProductBom(productId).then((data) => {
       if (data.bom) {
         setEditingBomId(data.bom.id);
-        setBomForm({ version: data.bom.version, is_custom: data.bom.is_custom, notes: data.bom.notes || '', items: data.items.map((it: any) => ({ ...it })) });
+        const items = data.items.map((it: any) => {
+          const mt = (it.material_type || '').toUpperCase();
+          const isConsumable = mt === 'CONSUMABLE' || mt === 'PLYWOOD' || it.item_kind === 'consumable';
+          return { ...it, item_kind: isConsumable ? 'consumable' : 'wood', heat_treated: it.heat_treated ?? false };
+        });
+        setBomForm({ version: data.bom.version, is_custom: data.bom.is_custom, notes: data.bom.notes || '', items });
       } else {
         setEditingBomId('new');
         setBomForm({ version: '1.0', is_custom: false, notes: '', items: [] });
@@ -1506,11 +1618,74 @@ function BomEditorPanel({ productId, onClose }: { productId: string; onClose: ()
     }).catch(() => setBomError('Failed to load BOM'));
   }, [productId]);
 
+  const calcCftUnit = (l?: number, w?: number, t?: number) => {
+    if (l && w && t) return (l * w * t) / (304.8 * 304.8 * 304.8);
+    return null;
+  };
+
+  const getWoodLineCost = (it: any) => {
+    const sp = species.find((s: any) => s.id === it.species_id);
+    if (!sp) return null;
+    const cftUnit = calcCftUnit(it.req_length_mm, it.req_width_mm, it.req_thickness_mm);
+    if (!cftUnit) return null;
+    const rate = it.heat_treated ? sp.cost_per_unit_ht : sp.cost_per_unit_nt;
+    if (!rate) return null;
+    return cftUnit * (it.quantity || 1) * rate;
+  };
+
+  const getConsumableLineCost = (it: any) => {
+    const mat = [...consumables, ...plywoodMats].find((m: any) => m.id === it.material_id);
+    if (!mat || !mat.cost_per_unit) return 0;
+    if (mat.material_type === 'PLYWOOD') {
+      const l = it.req_length_mm || 0;
+      const w = it.req_width_mm || 0;
+      if (!l || !w) return 0;
+      return ((l * w) / 92_900) * (it.quantity || 1) * mat.cost_per_unit;
+    }
+    return (it.quantity || 1) * mat.cost_per_unit;
+  };
+
   const saveBom = async () => {
     setBomSaving(true); setBomError('');
     try {
-      // operations are managed by production planning, not BOM
-      const payload = { ...bomForm, product_id: productId, operations: [] };
+      // For wood items, ensure timber material exists and get material_id
+      const resolvedItems: any[] = [];
+      for (const it of bomForm.items) {
+        if (it.item_kind === 'wood') {
+          if (!it.species_id) { setBomError('Please select a species for all wood items'); setBomSaving(false); return; }
+          if (!it.req_length_mm || !it.req_width_mm || !it.req_thickness_mm) { setBomError('L, W, T are required for wood items'); setBomSaving(false); return; }
+          const mat = await mastersApi.ensureTimberMaterial({
+            species_id: it.species_id,
+            length_mm: it.req_length_mm,
+            width_mm: it.req_width_mm,
+            thickness_mm: it.req_thickness_mm,
+            heat_treated: it.heat_treated || false,
+          });
+          resolvedItems.push({
+            material_id: mat.id,
+            quantity: it.quantity || 1,
+            unit: 'CFT',
+            req_length_mm: it.req_length_mm,
+            req_width_mm: it.req_width_mm,
+            req_thickness_mm: it.req_thickness_mm,
+            notes: it.notes || null,
+          });
+        } else {
+          // consumable or plywood
+          if (!it.material_id) { setBomError('Please select an item for all consumable/plywood items'); setBomSaving(false); return; }
+          const mat = [...consumables, ...plywoodMats].find((m: any) => m.id === it.material_id);
+          const isPlywood = mat?.material_type === 'PLYWOOD';
+          resolvedItems.push({
+            material_id: it.material_id,
+            quantity: it.quantity || 1,
+            unit: isPlywood ? 'SQFT' : 'NOS',
+            req_length_mm: isPlywood ? (it.req_length_mm || null) : null,
+            req_width_mm: isPlywood ? (it.req_width_mm || null) : null,
+            notes: it.notes || null,
+          });
+        }
+      }
+      const payload = { ...bomForm, items: resolvedItems, product_id: productId, operations: [] };
       if (editingBomId === 'new') await mastersApi.createBom(payload);
       else await mastersApi.updateBom(editingBomId!, payload);
       onClose();
@@ -1519,9 +1694,35 @@ function BomEditorPanel({ productId, onClose }: { productId: string; onClose: ()
     } finally { setBomSaving(false); }
   };
 
-  const addBomItem = () => setBomForm((p: any) => ({ ...p, items: [...p.items, { material_id: '', quantity: 1, unit: 'CFT', req_length_mm: '', req_width_mm: '', req_thickness_mm: '', tolerance_pct: 2 }] }));
+  const defaultSpeciesId = species.find((s: any) => s.wood_code === 'PN' && s.is_active)?.id || '';
+
+  const addWoodItem = () => setBomForm((p: any) => ({
+    ...p, items: [...p.items, { item_kind: 'wood', species_id: defaultSpeciesId, quantity: 1, unit: 'CFT', req_length_mm: '', req_width_mm: '', req_thickness_mm: '', heat_treated: true }]
+  }));
+  const addConsumableItem = () => setBomForm((p: any) => ({
+    ...p, items: [...p.items, { item_kind: 'consumable', material_id: '', quantity: 1, unit: 'NOS' }]
+  }));
   const removeBomItem = (i: number) => setBomForm((p: any) => ({ ...p, items: p.items.filter((_: any, idx: number) => idx !== i) }));
   const updateBomItem = (i: number, k: string, v: any) => setBomForm((p: any) => ({ ...p, items: p.items.map((it: any, idx: number) => idx === i ? { ...it, [k]: v } : it) }));
+
+  // Compute totals
+  const woodTotal = bomForm.items.filter((it: any) => it.item_kind === 'wood').reduce((sum: number, it: any) => sum + (getWoodLineCost(it) || 0), 0);
+  const consumableTotal = bomForm.items.filter((it: any) => it.item_kind === 'consumable').reduce((sum: number, it: any) => sum + (getConsumableLineCost(it) || 0), 0);
+  const grandTotal = woodTotal + consumableTotal;
+
+  // Tab-to-add: when user tabs out of the last ✕ button, auto-add a new row
+  const handleWoodRowKeyDown = (e: React.KeyboardEvent, idx: number) => {
+    if (e.key === 'Tab' && !e.shiftKey) {
+      const isLastWood = idx === bomForm.items.length - 1 || bomForm.items.slice(idx + 1).every((it: any) => it.item_kind !== 'wood');
+      if (isLastWood) { e.preventDefault(); addWoodItem(); }
+    }
+  };
+  const handleConsumableRowKeyDown = (e: React.KeyboardEvent, idx: number) => {
+    if (e.key === 'Tab' && !e.shiftKey) {
+      const isLastConsumable = idx === bomForm.items.length - 1 || bomForm.items.slice(idx + 1).every((it: any) => it.item_kind !== 'consumable');
+      if (isLastConsumable) { e.preventDefault(); addConsumableItem(); }
+    }
+  };
 
   return (
     <div style={{ padding: '14px 20px 16px', background: '#f8fafc', borderTop: '1px solid #e2e8f0' }}>
@@ -1533,40 +1734,90 @@ function BomEditorPanel({ productId, onClose }: { productId: string; onClose: ()
         <div><label style={{ ...lbl, marginTop: 0 }}>Version</label><input style={inp} value={bomForm.version} onChange={(e) => setBomForm((p: any) => ({ ...p, version: e.target.value }))} /></div>
         <div><label style={{ ...lbl, marginTop: 0 }}>Notes</label><input style={inp} value={bomForm.notes || ''} onChange={(e) => setBomForm((p: any) => ({ ...p, notes: e.target.value }))} /></div>
       </div>
-      {bomForm.items.map((it: any, i: number) => (
-        <div key={i} style={{ display: 'grid', gridTemplateColumns: '2fr 60px 60px 70px 70px 70px 50px auto', gap: 6, marginBottom: 6, alignItems: 'end' }}>
-          <div>
-            {i === 0 && <label style={{ ...lbl, marginTop: 0 }}>Material</label>}
-            <select style={inpSm} value={it.material_id} onChange={(e) => {
-              const mat = materials.find((m: any) => m.id === e.target.value);
-              updateBomItem(i, 'material_id', e.target.value);
-              if (mat?.material_type === 'HARDWARE' || mat?.material_type === 'CONSUMABLE') updateBomItem(i, 'unit', 'NOS');
-            }}>
-              <option value="">Select…</option>
-              {materials.map((m: any) => <option key={m.id} value={m.id}>{m.name}</option>)}
-            </select>
+
+      {/* Two-column layout: Wood left, Consumable right */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 10 }}>
+        {/* LEFT: Wood items */}
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: '#92400e' }}>WOOD ITEMS</div>
+            <button onClick={addWoodItem} style={{ ...btnGhost, fontSize: 10, padding: '2px 8px', background: '#fef3c7', color: '#92400e', borderColor: '#fde68a' }}>+ Add</button>
           </div>
-          <div>
-            {i === 0 && <label style={{ ...lbl, marginTop: 0 }}>Qty</label>}
-            <input style={inpSm} type="number" min="1" step="1" value={it.quantity} onChange={(e) => updateBomItem(i, 'quantity', parseInt(e.target.value) || 1)} />
-          </div>
-          <div>
-            {i === 0 && <label style={{ ...lbl, marginTop: 0 }}>Unit</label>}
-            {['HARDWARE', 'CONSUMABLE'].includes(materials.find((m: any) => m.id === it.material_id)?.material_type)
-              ? <span style={{ ...inpSm, display: 'inline-block', background: '#f3f4f6', color: '#374151' }}>NOS</span>
-              : <select style={inpSm} value={it.unit} onChange={(e) => updateBomItem(i, 'unit', e.target.value)}>
-                  {['CFT', 'SQFT', 'PCS', 'KG', 'MTR'].map(u => <option key={u}>{u}</option>)}
-                </select>
-            }
-          </div>
-          <div>{i === 0 && <label style={{ ...lbl, marginTop: 0 }}>L (mm)</label>}<input style={inpSm} type="number" value={it.req_length_mm || ''} onChange={(e) => updateBomItem(i, 'req_length_mm', e.target.value ? parseFloat(e.target.value) : null)} /></div>
-          <div>{i === 0 && <label style={{ ...lbl, marginTop: 0 }}>W (mm)</label>}<input style={inpSm} type="number" value={it.req_width_mm || ''} onChange={(e) => updateBomItem(i, 'req_width_mm', e.target.value ? parseFloat(e.target.value) : null)} /></div>
-          <div>{i === 0 && <label style={{ ...lbl, marginTop: 0 }}>T (mm)</label>}<input style={inpSm} type="number" value={it.req_thickness_mm || ''} onChange={(e) => updateBomItem(i, 'req_thickness_mm', e.target.value ? parseFloat(e.target.value) : null)} /></div>
-          <div>{i === 0 && <label style={{ ...lbl, marginTop: 0 }}>Tol%</label>}<input style={inpSm} type="number" value={it.tolerance_pct ?? 2} onChange={(e) => updateBomItem(i, 'tolerance_pct', parseFloat(e.target.value) || 2)} /></div>
-          <div style={{ paddingTop: i === 0 ? 18 : 0 }}><button onClick={() => removeBomItem(i)} style={{ ...btnDanger, padding: '3px 7px' }}>✕</button></div>
+          {bomForm.items.map((it: any, i: number) => {
+            if (it.item_kind !== 'wood') return null;
+            const cftUnit = calcCftUnit(it.req_length_mm, it.req_width_mm, it.req_thickness_mm);
+            const cftTotal = cftUnit ? (cftUnit * (it.quantity || 1)).toFixed(4) : null;
+            const lineCost = getWoodLineCost(it);
+            return (
+              <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr 1fr 1fr 58px 58px auto', gap: 3, marginBottom: 5, alignItems: 'end' }}>
+                <div>
+                  {i === bomForm.items.findIndex((x: any) => x.item_kind === 'wood') && <label style={{ ...lbl, marginTop: 0, fontSize: 10 }}>Species</label>}
+                  <select style={inpSm} value={it.species_id || ''} onChange={(e) => updateBomItem(i, 'species_id', e.target.value)}>
+                    <option value="">…</option>
+                    {species.filter((s: any) => s.is_active).map((s: any) => (
+                      <option key={s.id} value={s.id}>{s.wood_code}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>{i === bomForm.items.findIndex((x: any) => x.item_kind === 'wood') && <label style={{ ...lbl, marginTop: 0, fontSize: 10 }}>L</label>}<input style={inpSm} type="number" value={it.req_length_mm || ''} onChange={(e) => updateBomItem(i, 'req_length_mm', e.target.value ? parseFloat(e.target.value) : null)} /></div>
+                <div>{i === bomForm.items.findIndex((x: any) => x.item_kind === 'wood') && <label style={{ ...lbl, marginTop: 0, fontSize: 10 }}>W</label>}<input style={inpSm} type="number" value={it.req_width_mm || ''} onChange={(e) => updateBomItem(i, 'req_width_mm', e.target.value ? parseFloat(e.target.value) : null)} /></div>
+                <div>{i === bomForm.items.findIndex((x: any) => x.item_kind === 'wood') && <label style={{ ...lbl, marginTop: 0, fontSize: 10 }}>T</label>}<input style={inpSm} type="number" value={it.req_thickness_mm || ''} onChange={(e) => updateBomItem(i, 'req_thickness_mm', e.target.value ? parseFloat(e.target.value) : null)} /></div>
+                <div>{i === bomForm.items.findIndex((x: any) => x.item_kind === 'wood') && <label style={{ ...lbl, marginTop: 0, fontSize: 10 }}>HT</label>}<select style={inpSm} value={it.heat_treated ? 'HT' : 'NT'} onChange={(e) => updateBomItem(i, 'heat_treated', e.target.value === 'HT')}><option value="HT">HT</option><option value="NT">NT</option></select></div>
+                <div>{i === bomForm.items.findIndex((x: any) => x.item_kind === 'wood') && <label style={{ ...lbl, marginTop: 0, fontSize: 10 }}>Qty</label>}<input style={inpSm} type="number" min="1" step="1" value={it.quantity} onChange={(e) => updateBomItem(i, 'quantity', parseInt(e.target.value) || 1)} /></div>
+                <div>{i === bomForm.items.findIndex((x: any) => x.item_kind === 'wood') && <label style={{ ...lbl, marginTop: 0, fontSize: 10 }}>CFT</label>}<span style={{ ...inpSm, display: 'block', background: '#f0fdf4', color: '#15803d', fontWeight: 600, textAlign: 'center', fontSize: 10 }}>{cftTotal || '—'}</span></div>
+                <div>{i === bomForm.items.findIndex((x: any) => x.item_kind === 'wood') && <label style={{ ...lbl, marginTop: 0, fontSize: 10 }}>Cost</label>}<span style={{ ...inpSm, display: 'block', background: lineCost ? '#f0fdf4' : '#f9fafb', color: lineCost ? '#15803d' : '#9ca3af', fontWeight: 600, textAlign: 'right', fontSize: 10 }}>{lineCost != null ? `₹${lineCost.toFixed(2)}` : '—'}</span></div>
+                <div style={{ paddingTop: i === bomForm.items.findIndex((x: any) => x.item_kind === 'wood') ? 16 : 0 }}><button onClick={() => removeBomItem(i)} onKeyDown={(e) => handleWoodRowKeyDown(e, i)} style={{ ...btnDanger, padding: '3px 6px', fontSize: 10 }}>✕</button></div>
+              </div>
+            );
+          })}
+          {woodTotal > 0 && <div style={{ textAlign: 'right', fontSize: 11, fontWeight: 700, color: '#92400e', marginTop: 4 }}>Wood: ₹{woodTotal.toFixed(2)}</div>}
         </div>
-      ))}
-      <button onClick={addBomItem} style={{ ...btnGhost, fontSize: 11, padding: '3px 10px', marginBottom: 14 }}>+ Add Material</button>
+
+        {/* RIGHT: Consumable / Plywood items */}
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: '#1d4ed8' }}>CONSUMABLE / PLYWOOD</div>
+            <button onClick={addConsumableItem} style={{ ...btnGhost, fontSize: 10, padding: '2px 8px', background: '#eff6ff', color: '#1d4ed8', borderColor: '#bfdbfe' }}>+ Add</button>
+          </div>
+          {bomForm.items.map((it: any, i: number) => {
+            if (it.item_kind !== 'consumable') return null;
+            const selectedMat = [...consumables, ...plywoodMats].find((m: any) => m.id === it.material_id);
+            const isPlywood = selectedMat?.material_type === 'PLYWOOD';
+            const sqft = isPlywood && it.req_length_mm && it.req_width_mm ? ((it.req_length_mm * it.req_width_mm) / 92_900 * (it.quantity || 1)) : null;
+            const lineCost = getConsumableLineCost(it);
+            const isFirst = i === bomForm.items.findIndex((x: any) => x.item_kind === 'consumable');
+            return (
+              <div key={i} style={{ display: 'grid', gridTemplateColumns: '3fr 1fr 1fr 1fr 1fr 58px auto', gap: 3, marginBottom: 5, alignItems: 'end' }}>
+                <div>
+                  {isFirst && <label style={{ ...lbl, marginTop: 0, fontSize: 10 }}>Item</label>}
+                  <select style={inpSm} value={it.material_id || ''} onChange={(e) => updateBomItem(i, 'material_id', e.target.value)}>
+                    <option value="">Select…</option>
+                    {consumables.length > 0 && <optgroup label="Consumables">
+                      {consumables.map((m: any) => <option key={m.id} value={m.id}>{m.name}{m.cost_per_unit ? ` (₹${m.cost_per_unit})` : ''}</option>)}
+                    </optgroup>}
+                    {plywoodMats.length > 0 && <optgroup label="Plywood">
+                      {plywoodMats.map((m: any) => <option key={m.id} value={m.id}>{m.name}{m.cost_per_unit ? ` (₹${m.cost_per_unit}/sqft)` : ''}</option>)}
+                    </optgroup>}
+                  </select>
+                </div>
+                <div>{isFirst && <label style={{ ...lbl, marginTop: 0, fontSize: 10 }}>L (mm)</label>}{isPlywood ? <input style={inpSm} type="number" value={it.req_length_mm || ''} onChange={(e) => updateBomItem(i, 'req_length_mm', e.target.value ? parseFloat(e.target.value) : null)} /> : <span />}</div>
+                <div>{isFirst && <label style={{ ...lbl, marginTop: 0, fontSize: 10 }}>W (mm)</label>}{isPlywood ? <input style={inpSm} type="number" value={it.req_width_mm || ''} onChange={(e) => updateBomItem(i, 'req_width_mm', e.target.value ? parseFloat(e.target.value) : null)} /> : <span />}</div>
+                <div>{isFirst && <label style={{ ...lbl, marginTop: 0, fontSize: 10 }}>SQFT</label>}{isPlywood ? <span style={{ ...inpSm, display: 'block', background: '#f0fdf4', color: '#15803d', fontWeight: 600, textAlign: 'center', fontSize: 10 }}>{sqft != null ? sqft.toFixed(2) : '0.00'}</span> : <span />}</div>
+                <div>{isFirst && <label style={{ ...lbl, marginTop: 0, fontSize: 10 }}>Qty</label>}<input style={inpSm} type="number" min="1" step="1" value={it.quantity} onChange={(e) => updateBomItem(i, 'quantity', parseInt(e.target.value) || 1)} /></div>
+                <div>{isFirst && <label style={{ ...lbl, marginTop: 0, fontSize: 10 }}>Cost</label>}<span style={{ ...inpSm, display: 'block', background: lineCost ? '#f0fdf4' : '#f9fafb', color: lineCost ? '#15803d' : '#9ca3af', fontWeight: 600, textAlign: 'right', fontSize: 10 }}>{lineCost != null ? `₹${lineCost.toFixed(2)}` : '₹0.00'}</span></div>
+                <div style={{ paddingTop: isFirst ? 16 : 0 }}><button onClick={() => removeBomItem(i)} onKeyDown={(e) => handleConsumableRowKeyDown(e, i)} style={{ ...btnDanger, padding: '3px 6px', fontSize: 10 }}>✕</button></div>
+              </div>
+            );
+          })}
+          {consumableTotal > 0 && <div style={{ textAlign: 'right', fontSize: 11, fontWeight: 700, color: '#1d4ed8', marginTop: 4 }}>Consumables: ₹{consumableTotal.toFixed(2)}</div>}
+        </div>
+      </div>
+
+      {/* Grand total */}
+      {grandTotal > 0 && (
+        <div style={{ textAlign: 'right', fontSize: 13, fontWeight: 700, color: '#15803d', marginBottom: 8 }}>Total Material Cost: ₹{grandTotal.toFixed(2)}</div>
+      )}
+
       {bomError && <div style={{ color: '#dc2626', fontSize: 12, marginBottom: 8 }}>{bomError}</div>}
       <div style={{ display: 'flex', gap: 8 }}>
         <button onClick={saveBom} disabled={bomSaving} style={{ ...btnPrimary, padding: '5px 14px', fontSize: 12 }}>{bomSaving ? 'Saving BOM…' : 'Save BOM'}</button>
@@ -1585,6 +1836,7 @@ function ProductsTab() {
   const [expandedBom, setExpandedBom] = useState<string | null>(null);
   const [expandedCustomer, setExpandedCustomer] = useState<string | null>(null);
   const [baseCosts, setBaseCosts] = useState<Record<string, number | null>>({});
+  const [search, setSearch] = useState('');
 
   const load = useCallback(() => mastersApi.getProducts().then(setRows), []);
   useEffect(() => { load(); }, [load]);
@@ -1626,7 +1878,7 @@ function ProductsTab() {
 
   return (
     <div>
-      <SectionHeader title="Products" onAdd={openAdd} />
+      <SectionHeader title="Products" onAdd={openAdd} search={search} onSearch={setSearch} />
       {editing && (
         <FormBox title={editing === 'new' ? 'New Product' : 'Edit Product'} onSave={save} onCancel={close} saving={saving}>
           <Row2>
@@ -1654,7 +1906,7 @@ function ProductsTab() {
           </tr>
         </thead>
         <tbody>
-          {rows.map((r) => {
+          {rows.filter((r) => { const s = search.toLowerCase(); return !s || r.name?.toLowerCase().includes(s) || r.sku?.toLowerCase().includes(s) || r.category?.toLowerCase().includes(s); }).map((r) => {
             const matCost = baseCosts[r.id];
             return (
               <React.Fragment key={r.id}>
@@ -1724,12 +1976,26 @@ const IMPORT_TYPES = [
   { key: 'worker_roles', label: 'Worker Roles' },
 ];
 
+const IMPORT_NOTES: Record<string, string> = {
+  customers: 'name is required',
+  suppliers: 'name is required. is_preferred: yes/no',
+  materials: 'name, unit, material_type required. material_type: LOG/TIMBER/PLYWOOD/CONSUMABLE. heat_treated: yes/no',
+  products: 'name, product_type required. product_type: PALLET/CRATE/CUSTOM',
+  boms: 'Uses 3 sheets: BOM, BOM_Items, BOM_Operations',
+  machines: 'name, machine_type required',
+  worker_roles: 'role_name is required',
+};
+
 function ImportTab() {
   const [type, setType] = useState('customers');
   const [file, setFile] = useState<File | null>(null);
   const [result, setResult] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  const downloadTemplate = () => {
+    importsApi.downloadTemplate(type).catch((e: any) => setError(formatApiError(e, 'Template download failed')));
+  };
 
   const submit = async () => {
     if (!file) { setError('Select a file first'); return; }
@@ -1748,9 +2014,13 @@ function ImportTab() {
       <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: 20, maxWidth: 480 }}>
         <div>
           <label style={lbl}>Import Type</label>
-          <select style={inp} value={type} onChange={(e) => setType(e.target.value)}>
+          <select style={inp} value={type} onChange={(e) => { setType(e.target.value); setResult(null); setError(''); }}>
             {IMPORT_TYPES.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
           </select>
+        </div>
+        <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', gap: 10 }}>
+          <button onClick={downloadTemplate} style={{ ...btnGhost, padding: '5px 12px', fontSize: 12 }}>📥 Download Template</button>
+          <span style={{ fontSize: 11, color: '#6b7280' }}>{IMPORT_NOTES[type] || ''}</span>
         </div>
         <div style={{ marginTop: 12 }}>
           <label style={lbl}>Excel File (.xlsx)</label>

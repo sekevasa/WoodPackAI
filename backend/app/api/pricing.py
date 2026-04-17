@@ -246,7 +246,7 @@ async def get_master_bom(id: str, db: AsyncSession = Depends(get_db), user: dict
         select(BOM).where(BOM.product_id == mapping.product_id,
                           BOM.is_active == True, BOM.is_custom == False)
     )
-    bom = bom_result.scalar_one_or_none()
+    bom = bom_result.scalars().first()
     if not bom:
         return {"bom": None, "items": []}
     items_result = await db.execute(select(BOMItem).where(BOMItem.bom_id == bom.id))
@@ -257,6 +257,8 @@ async def get_master_bom(id: str, db: AsyncSession = Depends(get_db), user: dict
             "id": it.id, "material_id": it.material_id,
             "material_name": mat.name if mat else "",
             "material_type": mat.material_type if mat else "",
+            "heat_treated": mat.heat_treated if mat else False,
+            "heat_treated": mat.heat_treated if mat else False,
             "quantity": it.quantity, "unit": it.unit,
             "req_length_mm": it.req_length_mm, "req_width_mm": it.req_width_mm,
             "req_thickness_mm": it.req_thickness_mm, "tolerance_pct": it.tolerance_pct,
@@ -296,7 +298,7 @@ async def calculate_cost_price(id: str, db: AsyncSession = Depends(get_db), user
         select(BOM).where(BOM.product_id == mapping.product_id,
                           BOM.is_active == True, BOM.is_custom == False)
     )
-    master_bom = master_bom_result.scalar_one_or_none()
+    master_bom = master_bom_result.scalars().first()
     if not master_bom:
         raise HTTPException(422, "No active master BOM found for this product")
 
@@ -366,6 +368,7 @@ async def get_delivery_bom(id: str, db: AsyncSession = Depends(get_db), user: di
             "id": it.id, "material_id": it.material_id,
             "material_name": mat.name if mat else "",
             "material_type": mat.material_type if mat else "",
+            "heat_treated": mat.heat_treated if mat else False,
             "quantity": it.quantity, "unit": it.unit,
             "req_length_mm": it.req_length_mm, "req_width_mm": it.req_width_mm,
             "req_thickness_mm": it.req_thickness_mm, "tolerance_pct": it.tolerance_pct,

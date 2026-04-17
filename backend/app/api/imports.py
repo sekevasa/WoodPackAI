@@ -1,7 +1,9 @@
 """
 Import APIs: Excel upload and Tally sync endpoints.
 """
+import io
 from fastapi import APIRouter, Depends, UploadFile, File, HTTPException
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.core.database import get_db
@@ -21,6 +23,127 @@ from app.models.inventory import Inventory
 from app.models.base_model import gen_uuid
 
 router = APIRouter(prefix="/imports", tags=["imports"])
+
+
+# ── Template Download ──────────────────────────────────────────────────────
+
+TEMPLATE_DEFS: dict[str, dict] = {
+    "customers": {
+        "columns": ["name", "gst_number", "email", "phone", "address", "contact_person"],
+        "validations": {},
+    },
+    "suppliers": {
+        "columns": ["name", "gst_number", "email", "phone", "address", "contact_person", "is_preferred"],
+        "validations": {"is_preferred": ["yes", "no"]},
+    },
+    "materials": {
+        "columns": ["name", "species", "grade", "unit", "material_type", "length_mm", "width_mm", "thickness_mm", "cost_per_unit", "heat_treated"],
+        "validations": {
+            "unit": ["CFT", "CBM", "SQFT", "NOS"],
+            "material_type": ["LOG", "TIMBER", "PLYWOOD", "CONSUMABLE"],
+            "heat_treated": ["yes", "no"],
+        },
+    },
+    "products": {
+        "columns": ["name", "product_type", "description", "base_price", "overhead_pct", "margin_pct"],
+        "validations": {"product_type": ["PALLET", "CRATE", "BOX", "CUSTOM"]},
+    },
+    "machines": {
+        "columns": ["name", "machine_type", "capacity_hours_per_day", "notes"],
+        "validations": {"machine_type": ["BAND_SAW", "CIRCULAR_SAW", "PLANER", "THICKNESSER", "ROUTER", "LATHE", "DRILL_PRESS", "SANDER", "OTHER"]},
+    },
+    "worker_roles": {
+        "columns": ["role_name", "count", "hours_per_day", "cost_per_hour"],
+        "validations": {},
+    },
+    "boms": {
+        "sheets": [
+            {"name": "BOM", "columns": ["product_name", "version", "is_custom",
+                                        "customer_drawing_ref", "notes"], "validations": {"is_custom": ["yes", "no"]}},
+            {"name": "BOM_Items", "columns": ["bom_product_name", "bom_version", "material_name", "quantity", "unit", "req_length_mm",
+                                              "req_width_mm", "req_thickness_mm", "tolerance_pct"], "validations": {"unit": ["CFT", "SQFT", "PCS", "KG", "MTR", "NOS"]}},
+            {"name": "BOM_Operations", "columns": ["bom_product_name", "bom_version", "sequence", "operation_name", "operation_type", "machine_type_required", "worker_role_required", "time_per_unit_hours",
+                                                   "is_seasoning", "seasoning_days"], "validations": {"operation_type": ["CUTTING", "SEASONING", "PLANING", "HEAT_STAMPING", "NAILING", "ASSEMBLY", "QC"], "is_seasoning": ["yes", "no"]}},
+        ],
+    },
+}
+
+
+def _build_template_sheet(ws, columns: list[str], validations: dict[str, list[str]], rows: int = 50):
+    """Write headers and add dropdown data validations using openpyxl."""
+    from openpyxl.worksheet.datavalidation import DataValidation
+    from openpyxl.styles import Font, PatternFill
+
+    header_font = Font(bold=True, size=11)
+    header_fill = PatternFill(start_color="E2E8F0",
+                              end_color="E2E8F0", fill_type="solid")
+
+    for ci, col_name in enumerate(columns, 1):
+        cell = ws.cell(row=1, column=ci, value=col_name)
+        cell.font = header_font
+        cell.fill = header_fill
+
+    # Add data validations
+    for col_name, options in validations.items():
+        if col_name not in columns:
+            continue
+        ci = columns.index(col_name) + 1
+        col_letter = ws.cell(row=1, column=ci).column_letter
+        dv = DataValidation(
+            type="list",
+            formula1=f'"{",".join(options)}"',
+            allow_blank=True,
+            # False = show dropdown in Excel (counterintuitive)
+            showDropDown=False,
+            showErrorMessage=True,
+            errorTitle="Invalid value",
+            error=f"Allowed: {', '.join(options)}",
+        )
+        dv.sqref = f"{col_letter}2:{col_letter}{rows + 1}"
+        ws.add_data_validation(dv)
+
+    # Auto-size columns
+    for ci, col_name in enumerate(columns, 1):
+        ws.column_dimensions[ws.cell(row=1, column=ci).column_letter].width = max(
+            len(col_name) + 4, 14)
+
+
+@router.get("/template/{import_type}")
+async def download_template(import_type: str, user: dict = Depends(get_current_user)):
+    """Generate and return an Excel template with dropdown validations for the given import type."""
+    import openpyxl
+
+    tmpl = TEMPLATE_DEFS.get(import_type)
+    if not tmpl:
+        raise HTTPException(404, f"Unknown import type: {import_type}")
+
+    wb = openpyxl.Workbook()
+
+    if "sheets" in tmpl:
+        # Multi-sheet template (BOMs)
+        for idx, sheet_def in enumerate(tmpl["sheets"]):
+            if idx == 0:
+                ws = wb.active
+                ws.title = sheet_def["name"]
+            else:
+                ws = wb.create_sheet(title=sheet_def["name"])
+            _build_template_sheet(
+                ws, sheet_def["columns"], sheet_def.get("validations", {}))
+    else:
+        ws = wb.active
+        ws.title = "Sheet1"
+        _build_template_sheet(ws, tmpl["columns"], tmpl.get("validations", {}))
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+
+    filename = f"{import_type}_template.xlsx"
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 # ── Excel Imports ──────────────────────────────────────────────────────────

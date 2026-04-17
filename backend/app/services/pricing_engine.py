@@ -89,8 +89,8 @@ def compute(bom_items: list[dict], pricing_config: dict, species_costs: list[dic
             l = item.get("req_length_mm") or 0
             w = item.get("req_width_mm") or 0
             t = item.get("req_thickness_mm") or 0
-            # CFT = L(mm) × W(mm) × T(mm) / 1,728,000
-            cft = (l * w * t) / 1_728_000 * qty if (l and w and t) else 0.0
+            # CFT = L(mm) × W(mm) × T(mm) / 304.8³
+            cft = (l * w * t) / (304.8 ** 3) * qty if (l and w and t) else 0.0
 
             wc = item.get("wood_code", "")
             ht_nt = item.get("ht_nt", "NT")

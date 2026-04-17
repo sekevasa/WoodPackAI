@@ -70,6 +70,8 @@ export const mastersApi = {
   updateMaterial: (id: string, d: any) => client.put(`/masters/materials/${id}`, d).then((r) => r.data),
   deleteMaterial: (id: string) => client.delete(`/masters/materials/${id}`).then((r) => r.data),
   toggleMaterialActive: (id: string) => client.patch(`/masters/materials/${id}/toggle-active`).then((r) => r.data),
+  ensureTimberMaterial: (d: { species_id: string; length_mm: number; width_mm: number; thickness_mm: number; heat_treated?: boolean }) =>
+    client.post('/masters/materials/ensure-timber', d).then((r) => r.data),
 
   getMachines: () => client.get('/masters/machines').then((r) => r.data),
   createMachine: (d: any) => client.post('/masters/machines', d).then((r) => r.data),
@@ -147,6 +149,15 @@ export const importsApi = {
     form.append('file', file);
     return client.post(`/imports/excel/${type}`, form).then((r) => r.data);
   },
+  downloadTemplate: (type: string) =>
+    client.get(`/imports/template/${type}`, { responseType: 'blob' }).then((r) => {
+      const url = window.URL.createObjectURL(new Blob([r.data]));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${type}_template.xlsx`;
+      a.click();
+      window.URL.revokeObjectURL(url);
+    }),
   tallySync: () => client.post('/imports/tally/sync').then((r) => r.data),
   tallyPreview: () => client.get('/imports/tally/preview').then((r) => r.data),
 };
